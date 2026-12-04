@@ -15,10 +15,8 @@ beep:
     $o ls | $o grep
 
 find:
-    find . -type d -name $1
-
-wes:
-    grug find we-the-nameless
+    find . -type d -name "$1"
 
 we:
-    grug wes | head -1
+    dir=we-the-nameless
+    grug find "$dir" | head -1

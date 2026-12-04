@@ -41,7 +41,6 @@ _grug-walk() (
     local entry
     while (( $# )); do
         if [[ $1 == -- ]]; then
-            [[ $grug_mode != tab ]] || return 0
             shift
             if (( $# == 0 )); then _grug-say-no 'Give -- a command.'; return; fi
             exec "$@"
@@ -51,7 +50,6 @@ _grug-walk() (
             shift
             continue
         fi
-        [[ $grug_mode != tab ]] || return 0
         if [[ ! -f $1 || ! -x $1 ]]; then _grug-say-no "No name here: $1"; return; fi
         entry=$1
         shift
@@ -59,7 +57,7 @@ _grug-walk() (
         [[ $entry == /* ]] || entry=./$entry
         exec "$entry" "$@"
     done
-    for entry in "$grug_fragment"*; do
+    for entry in *; do
         if [[ -d $entry || ( -f $entry && -x $entry ) ]]; then
             printf '%s\n' "$entry"
         fi
@@ -274,7 +272,6 @@ _grug-top-names() {
         if [[ $name == "$grug_fragment"* ]]; then printf '%s\n' "$name"; fi
     done
     _grug-next ''
-    _grug-walk
 }
 
 # Read the file with same name as the tool. Do not read the tool itself.
@@ -331,7 +328,7 @@ _grug-main() {
         fi
     elif [[ -n $1 && ${grug_names[$1]+yes} ]]; then
         if [[ $grug_mode == tab ]]; then _grug-run "$@"; else _grug-call "$@"; fi
-    else
+    elif [[ $grug_mode != tab ]]; then
         _grug-walk "$@"
     fi
 }
