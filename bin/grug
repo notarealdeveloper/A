@@ -28,7 +28,7 @@ Put names in ./$grug:
       wes | head -1
   alias first='we'
 
-Shell aliases and source lines at the top set up the recipe. Tab skips them.
+Shell aliases, exports, and source lines at the top set up the recipe. Tab skips them.
 
 Use $grug -f FILE to pick a different file.
 source <($grug --bash-completion) to teach Tab.
@@ -99,7 +99,7 @@ _grug-read() {
             _grug-name "${BASH_REMATCH[1]}" "$grug_file:$row" || return
             grug_aliases[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
             name=
-        elif [[ $line =~ ^(alias|source|[.])[[:blank:]]+ ]]; then
+        elif [[ $line =~ ^(alias|export|source|[.])[[:blank:]]+ ]]; then
             grug_setup+="$line"$'\n'
             name=
         elif [[ -n $name && $line == [[:blank:]]* ]]; then
@@ -108,7 +108,7 @@ _grug-read() {
         elif [[ -n $name && -z $line ]]; then
             grug_lines[$name]+=$'\n'
         elif ! [[ $line =~ ^[[:blank:]]*(#.*)?$ ]]; then
-            _grug-say-no "$grug_file:$row: expected 'name: shell' or an indented shell line"
+            _grug-say-no "$grug_file:$row: expected a name, a setup line, or indented shell"
             return
         fi
     done < "$grug_file"

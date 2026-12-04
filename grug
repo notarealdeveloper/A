@@ -1,5 +1,6 @@
 alias ls='ls --color=auto'
 alias @=grug
+export o=grug
 
 ls:
     ls src/
@@ -10,3 +11,5 @@ grep:
 boop:
     @ ls | @ grep
 
+beep:
+    $o ls | $o grep
