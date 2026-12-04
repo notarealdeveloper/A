@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 
+if [ -z "${BASH_VERSION:-}" ]; then
+    printf '%s\n' 'grug needs Bash. Run it as a command, or source it in Bash.' >&2
+    return 1 2>/dev/null || exit 1
+fi
+
 # Tell grug what hurt. Caller decide what to do.
-_grug-say-no() {
+grug_say_no() {
     printf '%s: %s\n' "${grug:-grug}" "$*" >&2
     return 1
 }
 
 # Commands grug can use after "source grug".
-grug-cat() {
+grug_cat() {
     grug cat "$@"
 }
 
-grug-help() {
+grug_help() {
     local grug=${grug:-grug}
     cat <<HELP
 $grug                     See names. Tab see them too.
@@ -23,12 +28,13 @@ $grug source NAME         Bring the function into a shell that sourced $grug.
 
 Put names in ./$grug:
 
-  wes: find . -type d -name we-the-nameless
-  we:
-      wes | head -1
-  alias first='we'
+  notes: find . -type f -name '*.md'
+  notes first:
+      notes | head -n 1
+  alias first='notes first'
 
 Shell aliases, exports, and source lines at the top set up the recipe. Tab skips them.
+Recipes use Bash arguments like "\$1" and "\$@".
 
 Use $grug -f FILE to pick a different file.
 source <($grug --bash-completion) to teach Tab.
@@ -36,13 +42,12 @@ HELP
 }
 
 # No name in the file? Look at real things on disk.
-_grug-walk() (
-    shopt -s nullglob
+grug_walk() (
     local entry
     while (( $# )); do
         if [[ $1 == -- ]]; then
             shift
-            if (( $# == 0 )); then _grug-say-no 'Give -- a command.'; return; fi
+            if (( $# == 0 )); then grug_say_no 'Give -- a command.'; return; fi
             exec "$@"
         fi
         if [[ -d $1 ]]; then
@@ -50,7 +55,7 @@ _grug-walk() (
             shift
             continue
         fi
-        if [[ ! -f $1 || ! -x $1 ]]; then _grug-say-no "No name here: $1"; return; fi
+        if [[ ! -f $1 || ! -x $1 ]]; then grug_say_no "No name here: $1"; return; fi
         entry=$1
         shift
         [[ ${1:-} != -- ]] || shift
@@ -64,11 +69,11 @@ _grug-walk() (
     done
 )
 
-# "we genesis" gives Tab two places to stop.
-_grug-name() {
+# A name with two words gives Tab two places to stop.
+grug_name() {
     local name=$1 where=$2
     if [[ ${grug_lines[$name]+yes} || ${grug_aliases[$name]+yes} ]]; then
-        _grug-say-no "$where: two names called $name"
+        grug_say_no "$where: two names called $name"
         return
     fi
     while :; do
@@ -79,7 +84,7 @@ _grug-name() {
 }
 
 # Read name and shell apart. Only run shell when grug asks.
-_grug-read() {
+grug_read() {
     local word='[a-zA-Z0-9_][a-zA-Z0-9_.-]*'
     local path="$word( $word)*"
     local heading="^($path):[[:blank:]]*(.*)$"
@@ -90,11 +95,11 @@ _grug-read() {
         row=$((row + 1))
         if [[ $line =~ $heading ]]; then
             name=${BASH_REMATCH[1]}
-            _grug-name "$name" "$grug_file:$row" || return
+            grug_name "$name" "$grug_file:$row" || return
             grug_lines[$name]=${BASH_REMATCH[3]}
             indent=
         elif [[ $line =~ $alias_line ]]; then
-            _grug-name "${BASH_REMATCH[1]}" "$grug_file:$row" || return
+            grug_name "${BASH_REMATCH[1]}" "$grug_file:$row" || return
             grug_aliases[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
             name=
         elif [[ $line =~ ^(alias|export|source|[.])[[:blank:]]+ ]]; then
@@ -106,18 +111,18 @@ _grug-read() {
         elif [[ -n $name && -z $line ]]; then
             grug_lines[$name]+=$'\n'
         elif ! [[ $line =~ ^[[:blank:]]*(#.*)?$ ]]; then
-            _grug-say-no "$grug_file:$row: expected a name, a setup line, or indented shell"
+            grug_say_no "$grug_file:$row: expected a name, a setup line, or indented shell"
             return
         fi
     done < "$grug_file"
 }
 
 # Alias take grug to same place. Stop if it go in circles.
-_grug-follow() {
+grug_follow() {
     local name=$1 first=${1%% *}
     local -A seen=()
     while [[ ${grug_aliases[$first]+yes} ]]; do
-        if [[ ${seen[$first]+yes} ]]; then _grug-say-no "Alias loop: $first"; return; fi
+        if [[ ${seen[$first]+yes} ]]; then grug_say_no "Alias loop: $first"; return; fi
         seen[$first]=1
         name=${grug_aliases[$first]}${name#"$first"}
         first=${name%% *}
@@ -126,7 +131,7 @@ _grug-follow() {
 }
 
 # Tab wants one more word. Give it just that.
-_grug-next() {
+grug_next() {
     local prefix=${1:+$1 } name
     for name in "${!grug_names[@]}"; do
         [[ $name == "$prefix"* ]] || continue
@@ -138,18 +143,18 @@ _grug-next() {
 }
 
 # Some shell words already have a job. Leave those alone.
-_grug-can-bind() {
+grug_can_bind() {
     case $1 in
-        *' '*|grug|grug-*|_grug-*|builtin) return 1 ;;
+        *' '*|grug|grug_*|builtin) return 1 ;;
     esac
     [[ $1 != "$grug" ]] || return 1
     [[ -z $(builtin type -t -- "$1") ]]
 }
 
 # Give recipe its own "$@". Tab never comes this far.
-_grug-run() {
+grug_run() {
     local grug_here child
-    _grug-follow "$1" || return
+    grug_follow "$1" || return
     shift
     while (( $# )) && [[ $1 != -- && ${grug_names["$grug_here $1"]+yes} ]]; do
         grug_here+=" $1"
@@ -157,7 +162,7 @@ _grug-run() {
     done
     if [[ $grug_mode == tab ]]; then
         if (( $# == 0 )) && [[ ${grug_names[$grug_here]+yes} ]]; then
-            _grug-next "$grug_here"
+            grug_next "$grug_here"
         fi
         return 0
     fi
@@ -166,7 +171,7 @@ _grug-run() {
     elif (( $# )); then
         for child in "${!grug_names[@]}"; do
             if [[ $child == "$grug_here "* ]]; then
-                _grug-say-no "No command: $grug_here $1. Put arguments after --."
+                grug_say_no "No command: $grug_here $1. Put arguments after --."
                 return
             fi
         done
@@ -174,50 +179,59 @@ _grug-run() {
     if [[ ${grug_lines[$grug_here]+yes} ]]; then
         builtin eval "${grug_lines[$grug_here]}"
     elif (( $# == 0 )) && [[ ${grug_names[$grug_here]+yes} ]]; then
-        _grug-next "$grug_here"
+        grug_next "$grug_here"
     else
-        _grug-say-no "No command: $grug_here $*"
+        grug_say_no "No command: $grug_here $*"
     fi
 }
 
-# Let "we" call "wes". Put old shell functions back after.
-_grug-call() {
-    local grug_word grug_status=0 grug_aliases_were_off=
-    local -A grug_old=()
+# Let one recipe call another.
+grug_bind() {
+    local word
+    for word in "${!grug_names[@]}"; do
+        grug_can_bind "$word" || continue
+        builtin eval "function $word { grug_run '$word' \"\$@\"; }" || break
+        grug_bound+=("$word")
+    done
+}
+
+grug_call() {
+    local grug_aliases_were_off=
+    local -a grug_bound=()
     # Bash read aliases when it read the recipe. Let setup go first.
     if [[ -n $grug_setup ]]; then
         if ! builtin shopt -q expand_aliases; then
             builtin shopt -s expand_aliases
             grug_aliases_were_off=yes
         fi
-        builtin eval "$grug_setup" || grug_status=$?
-        if (( grug_status )); then
+        if builtin eval "$grug_setup"; then
+            :
+        else
+            local status=$?
             [[ -z $grug_aliases_were_off ]] || builtin shopt -u expand_aliases
-            return "$grug_status"
+            return "$status"
         fi
     fi
-    for grug_word in "${!grug_names[@]}"; do
-        _grug-can-bind "$grug_word" || continue
-        grug_old[$grug_word]=$(builtin declare -f -- "$grug_word") || :
-        builtin eval "function $grug_word { _grug-run '$grug_word' \"\$@\"; }" || {
-            unset 'grug_old[$grug_word]'
-            break
-        }
-    done
-    _grug-run "$@" || grug_status=$?
-    for grug_word in "${!grug_old[@]}"; do
-        if [[ -n ${grug_old[$grug_word]} ]]; then
-            builtin eval "${grug_old[$grug_word]}"
-        else
-            builtin unset -f -- "$grug_word"
-        fi
-    done
+    grug_bind
+    if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+        grug_run "$@"
+        return
+    fi
+    # Only the sourced shell will still be here when the recipe ends.
+    if grug_run "$@"; then
+        local status=0
+    else
+        local status=$?
+    fi
+    if (( ${#grug_bound[@]} )); then
+        builtin unset -f -- "${grug_bound[@]}"
+    fi
     [[ -z $grug_aliases_were_off ]] || builtin shopt -u expand_aliases
-    return "$grug_status"
+    return "$status"
 }
 
 # Show one function. Keep the shell lines as grug wrote them.
-_grug-function() {
+grug_function() {
     local body=$2 line
     while [[ $body == $'\n'* ]]; do body=${body#$'\n'}; done
     while [[ $body == *$'\n' ]]; do body=${body%$'\n'}; done
@@ -233,59 +247,51 @@ _grug-function() {
     printf '}\n'
 }
 
-_grug-cat() {
+grug_show() {
     local name grug_here
     if [[ ${1:-} == --function ]]; then
         shift
     fi
     if [[ $grug_mode == tab ]]; then
         if (( $# == 0 )); then
-            _grug-next ''
+            grug_next ''
         else
-            _grug-follow "$*" || return
-            _grug-next "$grug_here"
+            grug_follow "$*" || return
+            grug_next "$grug_here"
         fi
         return
     fi
-    if (( $# == 0 )); then _grug-say-no "Show which thing? Try $grug cat <TAB>."; return; fi
-    _grug-follow "$*" || return
-    if [[ ! ${grug_lines[$grug_here]+yes} ]]; then _grug-say-no "No shell to show: $grug_here"; return; fi
+    if (( $# == 0 )); then grug_say_no "Show which thing? Try $grug cat <TAB>."; return; fi
+    grug_follow "$*" || return
+    if [[ ! ${grug_lines[$grug_here]+yes} ]]; then grug_say_no "No shell to show: $grug_here"; return; fi
     name=$*
-    _grug-function "$grug-${name// /-}" "${grug_lines[$grug_here]}"
+    grug_function "${grug//[.-]/_}_${name//[ .-]/_}" "${grug_lines[$grug_here]}"
 }
 
 # Only a sourced grug can leave a function in this shell.
-_grug-source() {
-    if [[ $grug_mode == tab ]]; then _grug-cat "$@"; return; fi
+grug_source() {
+    if [[ $grug_mode == tab ]]; then grug_show "$@"; return; fi
     if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-        _grug-say-no "Run 'source $grug' first."
+        grug_say_no "Run 'source $grug' first."
         return
     fi
     local shell
-    shell=$(_grug-cat "$@") || return
+    shell=$(grug_show "$@") || return
     builtin eval "$shell"
 }
 
-_grug-top-names() {
-    local name
-    for name in cat source; do
-        if [[ $name == "$grug_fragment"* ]]; then printf '%s\n' "$name"; fi
-    done
-    _grug-next ''
-}
-
 # Read the file with same name as the tool. Do not read the tool itself.
-_grug-main() {
+grug_main() {
     local grug=$1 grug_script=$2
     shift 2
-    # Keep this call's books off the shelf in the caller shell.
+    # A recipe can see Bash locals up the call stack. Keep grug's names apart.
     local grug_mode=run grug_fragment= grug_file=${GRUG_FILE:-} grug_here grug_setup=
     local -A grug_lines=() grug_names=() grug_aliases=()
     case ${1:-} in
-        --help|-h) grug-help; return ;;
+        --help|-h) grug_help; return ;;
         --bash-completion)
-            builtin declare -f _grug-tab
-            printf 'complete -F _grug-tab -- %q\n' "$grug"
+            builtin declare -f grug_tab
+            printf 'complete -F grug_tab -- %q\n' "$grug"
             return
             ;;
         --complete)
@@ -297,7 +303,7 @@ _grug-main() {
             ;;
     esac
     if [[ ${1:-} == -f ]]; then
-        if (( $# < 2 )); then _grug-say-no 'Give -f a file.'; return; fi
+        if (( $# < 2 )); then grug_say_no 'Give -f a file.'; return; fi
         grug_file=$2
         shift 2
     fi
@@ -309,58 +315,58 @@ _grug-main() {
         shift
     fi
     if [[ -n $grug_file ]]; then
-        if [[ ! -f $grug_file ]]; then _grug-say-no "Can't read $grug_file"; return; fi
-        _grug-read || return
+        if [[ ! -f $grug_file ]]; then grug_say_no "Can't read $grug_file"; return; fi
+        grug_read || return
     fi
-    if [[ ${1:-} == cat || ${1:-} == write ]]; then
-        shift
-        _grug-cat "$@"
-    elif [[ ${1:-} == source ]]; then
-        shift
-        _grug-source "$@"
-    elif (( $# == 0 )); then
+    case ${1:-} in
+        cat|write) shift; grug_show "$@"; return ;;
+        source) shift; grug_source "$@"; return ;;
+    esac
+    if (( $# == 0 )); then
         if [[ $grug_mode == tab ]]; then
-            _grug-top-names | LC_ALL=C sort -u
+            grug_names[cat]=1
+            grug_names[source]=1
+            grug_next ''
         elif [[ -n $grug_file ]]; then
-            _grug-next ''
+            grug_next ''
         else
-            _grug-walk
+            grug_walk
         fi
     elif [[ -n $1 && ${grug_names[$1]+yes} ]]; then
-        if [[ $grug_mode == tab ]]; then _grug-run "$@"; else _grug-call "$@"; fi
+        if [[ $grug_mode == tab ]]; then grug_run "$@"; else grug_call "$@"; fi
     elif [[ $grug_mode != tab ]]; then
-        _grug-walk "$@"
+        grug_walk "$@"
     fi
 }
 
 # Ask same grug for Tab that you ask for Enter.
-_grug-tab() {
+grug_tab() {
     local words=("${COMP_WORDS[@]:1:COMP_CWORD-1}")
     mapfile -t COMPREPLY < <("$1" --complete "${words[@]}" "$2" 2>/dev/null)
 }
 
-# "source yhwh" puts yhwh in this shell. No recipe runs yet.
-_grug-join() {
+# Source the tool to put it in this shell. No recipe runs yet.
+grug_join() {
     local script=$1 name=${1##*/}
     case $name in
-        grug-*|_grug-*) _grug-say-no "Name already used inside grug: $name"; return ;;
+        grug_*) grug_say_no "Name already used inside grug: $name"; return ;;
     esac
     if ! [[ $name =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
-        _grug-say-no "Can't use that as a shell name: $name"
+        grug_say_no "Can't use that as a shell name: $name"
         return
     fi
     case $(builtin type -t -- "$name") in
-        builtin|keyword) _grug-say-no "That name already belongs to Bash: $name"; return ;;
+        builtin|keyword) grug_say_no "That name already belongs to Bash: $name"; return ;;
     esac
     [[ $script == /* ]] || script=$PWD/$script
     local call
-    printf -v call '_grug-main %q %q "$@"' "$name" "$script"
+    printf -v call 'grug_main %q %q "$@"' "$name" "$script"
     builtin eval "function $name { $call; }" || return
-    if [[ $- == *i* ]]; then builtin complete -F _grug-tab -- "$name"; fi
+    if [[ $- == *i* ]]; then builtin complete -F grug_tab -- "$name"; fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    _grug-main "${0##*/}" "$0" "$@"
+    grug_main "${0##*/}" "$0" "$@"
 else
-    _grug-join "${BASH_SOURCE[0]}"
+    grug_join "${BASH_SOURCE[0]}"
 fi
