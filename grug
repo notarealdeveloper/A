@@ -1,2 +1,12 @@
+alias ls='ls --color=auto'
+alias @=grug
+
 ls:
     ls src/
+
+grep:
+    grep shoes
+
+boop:
+    @ ls | @ grep
+
