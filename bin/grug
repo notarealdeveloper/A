@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+
+_grug_die() {
+    printf 'grug: %s\n' "$*" >&2
+    exit 1
+}
+
+case ${1:-} in
+    --help|-h)
+        cat <<'HELP'
+grug                     Show commands from Grug or names in this folder
+grug NAME [NAME ...]     Run the longest matching command
+grug NAME -- ARG ...     Pass arguments to the command
+grug DIR ... -- CMD ...  Run a shell command in a folder
+grug -f FILE ...         Use any named file
+
+Grug names a line or block of shell:
+
+  wes: find . -type d -name we-the-nameless
+  we:
+      wes | head -1
+  alias first='we'
+
+source <(grug --bash-completion)
+HELP
+        exit
+        ;;
+    --bash-completion)
+        cat <<'BASH'
+_grug_complete() {
+    mapfile -t COMPREPLY < <("$1" --complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" "$2" 2>/dev/null)
+}
+complete -F _grug_complete grug
+BASH
+        exit
+        ;;
+esac
+
+_grug_complete=false
+_grug_fragment=
+if [[ ${1:-} == --complete ]]; then
+    _grug_complete=true
+    shift
+    (( $# )) || exit 0
+    _grug_fragment=${!#}
+    set -- "${@:1:$#-1}"
+fi
+
+_grug_file=${GRUG_FILE:-}
+if [[ ${1:-} == -f ]]; then
+    (( $# >= 2 )) || _grug_die 'Give -f a file.'
+    _grug_file=$2
+    shift 2
+fi
+
+if [[ -n $_grug_file ]]; then
+    [[ -f $_grug_file ]] || _grug_die "Can't read $_grug_file"
+else
+    _grug_dir=$(pwd -P)
+    while :; do
+        if [[ -f ${_grug_dir%/}/Grug ]]; then
+            _grug_file=${_grug_dir%/}/Grug
+            break
+        fi
+        [[ $_grug_dir != / ]] || break
+        _grug_dir=${_grug_dir%/*}
+        _grug_dir=${_grug_dir:-/}
+    done
+fi
+
+# With no matching Grug name, walk the actual filesystem.
+_grug_files() (
+    shopt -s nullglob
+    local entry
+    while (( $# )); do
+        if [[ $1 == -- ]]; then
+            $_grug_complete && return 0
+            shift
+            (( $# )) || _grug_die 'Give -- a command.'
+            exec "$@"
+        elif [[ -d $1 ]]; then
+            cd -- "$1" || exit
+            shift
+        elif [[ -f $1 && -x $1 ]]; then
+            $_grug_complete && return 0
+            entry=$1
+            shift
+            [[ ${1:-} != -- ]] || shift
+            [[ $entry == /* ]] || entry=./$entry
+            exec "$entry" "$@"
+        else
+            $_grug_complete && return 0
+            _grug_die "No name here: $1"
+        fi
+    done
+    for entry in "$_grug_fragment"*; do
+        if [[ -d $entry || ( -f $entry && -x $entry ) ]]; then
+            printf '%s\n' "$entry"
+        fi
+    done
+)
+
+if [[ -z $_grug_file ]]; then
+    _grug_files "$@"
+    exit $?
+fi
+
+declare -A _grug_recipes=() _grug_names=() _grug_aliases=()
+_grug_word='[a-zA-Z0-9_][a-zA-Z0-9_.-]*'
+_grug_path="$_grug_word( $_grug_word)*"
+_grug_heading="^($_grug_path):[[:blank:]]*(.*)$"
+_grug_alias="^alias ($_grug_word)='($_grug_path)'[[:blank:]]*$"
+
+_grug_add_name() {
+    local name=$1
+    while [[ $name == *' '* ]]; do
+        _grug_names[$name]=1
+        name=${name% *}
+    done
+    _grug_names[$name]=1
+}
+
+_grug_read() {
+    local line name= indent= i=0 target
+    while IFS= read -r line || [[ -n $line ]]; do
+        i=$((i + 1))
+        if [[ $line =~ $_grug_heading ]]; then
+            name=${BASH_REMATCH[1]}
+            [[ ! ${_grug_recipes[$name]+yes} && ! ${_grug_aliases[$name]+yes} ]] ||
+                _grug_die "$_grug_file:$i: duplicate $name"
+            _grug_recipes[$name]=${BASH_REMATCH[3]}
+            _grug_add_name "$name"
+            indent=
+        elif [[ $line =~ $_grug_alias ]]; then
+            name=${BASH_REMATCH[1]}
+            target=${BASH_REMATCH[2]}
+            [[ ! ${_grug_recipes[$name]+yes} && ! ${_grug_aliases[$name]+yes} ]] ||
+                _grug_die "$_grug_file:$i: duplicate $name"
+            _grug_aliases[$name]=$target
+            _grug_add_name "$name"
+            name=
+        elif [[ $line == [[:blank:]]* && -n $name ]]; then
+            [[ -n $indent ]] || indent=${line%%[![:blank:]]*}
+            _grug_recipes[$name]+=$'\n'${line#"$indent"}
+        elif [[ $line =~ ^[[:blank:]]*$ && -n $name ]]; then
+            _grug_recipes[$name]+=$'\n'
+        elif ! [[ $line =~ ^[[:blank:]]*(#.*)?$ ]]; then
+            _grug_die "$_grug_file:$i: expected 'name: command' or an indented shell line"
+        fi
+    done < "$_grug_file"
+}
+
+_grug_resolve() {
+    local name=$1 first
+    local -A seen=()
+    while :; do
+        first=${name%% *}
+        if [[ ! ${_grug_aliases[$first]+yes} ]]; then
+            _grug_resolved=$name
+            return
+        fi
+        [[ ! ${seen[$first]+yes} ]] || _grug_die "Alias loop: $first"
+        seen[$first]=1
+        name=${_grug_aliases[$first]}${name#"$first"}
+    done
+}
+
+_grug_choices() {
+    local name=$1 prefix=${1:+$1 }
+    for name in "${!_grug_names[@]}"; do
+        [[ $name == "$prefix"* ]] || continue
+        name=${name#"$prefix"}
+        if [[ $name != *' '* && $name == "$_grug_fragment"* ]]; then
+            printf '%s\n' "$name"
+        fi
+    done | LC_ALL=C sort
+}
+
+_grug_read
+
+if [[ $# -gt 0 && -n $1 && ! ${_grug_names[$1]+yes} ]]; then
+    _grug_files "$@"
+    exit $?
+fi
+
+_grug_run() {
+    local _grug_route=$1 _grug_resolved _grug_next
+    shift
+    _grug_resolve "$_grug_route"
+    _grug_route=$_grug_resolved
+    while (( $# )) && [[ $1 != -- && ${_grug_names["$_grug_route $1"]+yes} ]]; do
+        _grug_route+=" $1"
+        shift
+    done
+    if [[ ${1:-} == -- ]]; then
+        shift
+    elif (( $# )); then
+        for _grug_next in "${!_grug_names[@]}"; do
+            [[ $_grug_next != "$_grug_route "* ]] ||
+                _grug_die "No command: $_grug_route $1. Put arguments after --."
+        done
+    fi
+    if [[ ! ${_grug_recipes[$_grug_route]+yes} ]]; then
+        (( $# == 0 )) || _grug_die "No command: $_grug_route $*"
+        [[ ${_grug_names[$_grug_route]+yes} ]] || _grug_die "No command: $_grug_route"
+        _grug_choices "$_grug_route"
+        return
+    fi
+    builtin eval "${_grug_recipes[$_grug_route]}"
+}
+
+if $_grug_complete; then
+    if (( $# == 0 )); then
+        { _grug_choices ''; _grug_files; } | LC_ALL=C sort -u
+        exit
+    fi
+    _grug_resolve "$*"
+    if [[ ${_grug_names[$_grug_resolved]+yes} ]]; then
+        _grug_choices "$_grug_resolved"
+    fi
+    exit 0
+fi
+
+if (( $# == 0 )); then
+    _grug_choices ''
+    exit
+fi
+
+cd -- "$(dirname -- "$_grug_file")" || exit
+for _grug_name in "${!_grug_names[@]}"; do
+    case $_grug_name in
+        *' '*) ;;
+        _grug_*|builtin) _grug_die "Reserved name: $_grug_name" ;;
+        *) builtin eval "function $_grug_name { _grug_run '$_grug_name' \"\$@\"; }" ;;
+    esac
+done
+_grug_run "$@"
